@@ -1,0 +1,63 @@
+#!/usr/bin/env python
+
+import sys
+import random
+from itertools import groupby
+import numpy as np
+import keras
+import tensorflow as tf
+
+np.set_printoptions(precision = 4, suppress = True, threshold = sys.maxsize,
+                    formatter = {'float': '{: 0.3f}'.format})
+
+SEQ_LENGTH = 101
+BATCH_SIZE = 64
+
+mapping = {'A' : 0, 'T': 1, 'G': 2, 'C': 3, 'a': 0, 't': 1, 'g': 2, 'c': 3}
+
+def fasta_sequences(file):
+    for header, group in groupby(file, lambda line: line[0] == '>'):
+        if header:
+            line = next(group)
+            defline = line[1:].split()[0]
+        else:
+            sequence = ''.join(line.strip() for line in group)
+            return defline, sequence
+        
+def reverse_complement(sequence):
+    complement = {'A': 'T', 'T': 'A', 'G': 'C', 'C': 'G'}
+    return ''.join(complement[base] for base in reversed(sequence))
+
+with open(sys.argv[1], 'r') as fasta_file:
+    defline, raw_sequence = fasta_sequences(fasta_file)
+
+sequence = raw_sequence[-(SEQ_LENGTH // 2) : ] + raw_sequence + raw_sequence[ : SEQ_LENGTH // 2]
+rc_sequence = reverse_complement(sequence)
+features = np.eye(4, dtype = int)[[mapping[x] for x in sequence]]
+rc_features = np.eye(4, dtype = int)[[mapping[x] for x in rc_sequence]]
+dataset = tf.keras.preprocessing.timeseries_dataset_from_array(
+    data = features,
+    targets = None,
+    sequence_length = SEQ_LENGTH,
+    sequence_stride = 1,
+    sampling_rate = 1,
+    batch_size = BATCH_SIZE
+)
+rc_dataset = tf.keras.preprocessing.timeseries_dataset_from_array(
+    data = rc_features,
+    targets = None,
+    sequence_length = SEQ_LENGTH,
+    sequence_stride = 1,
+    sampling_rate = 1,
+    batch_size = BATCH_SIZE
+)
+
+keras.config.disable_interactive_logging()
+model = keras.saving.load_model('./Convolution13.keras', compile = True)
+#model.summary()
+result = model.predict(dataset).reshape((-1,))
+rc_result = model.predict(rc_dataset).reshape((-1,))
+
+for index, (raw_sequence_item, item, rc_item) in enumerate(zip(raw_sequence, result, reversed(rc_result))):
+    print(f'{index + 1}\t{raw_sequence_item}\t{item:<0.4f}\t{rc_item:<0.4f}')
+
